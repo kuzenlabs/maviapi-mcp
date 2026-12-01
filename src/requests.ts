@@ -27,9 +27,10 @@ export const REQUEST_TOOLS: Tool[] = [
     name: "request_endpoint",
     title: "Ask for a new maviapi endpoint",
     description:
-      "Add one endpoint to an API that already exists, or a change to one of its endpoints. " +
-      "Use it when get_api shows the API lacks the data, or an endpoint returns the wrong thing. " +
-      "Existing endpoints never change: a change ships as a new endpoint beside the old one (e.g. /search-v2). " +
+      "Add one endpoint to an API that already exists, or a variant of one of its endpoints under its own name. " +
+      "Use it when get_api shows the API lacks the data, or you need an endpoint to answer differently. " +
+      "Existing endpoints never change: a variant ships as a new endpoint beside the one it is like, named after what differs (e.g. /search-flexible beside /search), never with a number. " +
+      "If an endpoint is simply broken, use report_endpoint_issue instead: it is repaired in place. " +
       "Without `confirm` nothing is built: the tool answers with the endpoint as it would be built, for the user to agree to. " +
       "Call it again with the same arguments and `confirm: true` to start the build (about half an hour). " +
       "One build of an API runs at a time: a request made while another is building waits in line and starts on its own. " +
@@ -46,11 +47,15 @@ export const REQUEST_TOOLS: Tool[] = [
         },
         path: {
           type: "string",
-          description: 'For a new endpoint: its path, lowercase with dashes, no parameters in it. E.g. "/reviews" or "/hotel-photos".',
+          description:
+            'The new endpoint\'s path, lowercase with dashes, no parameters in it. E.g. "/reviews" or "/hotel-photos". Required with `change`.',
         },
         change: {
           type: "string",
-          description: 'For a change to an existing endpoint: that endpoint\'s name or path, e.g. "/search". Use instead of `path`.',
+          description:
+            'For a variant of an existing endpoint (same data, different result): that endpoint\'s path, e.g. "/search". ' +
+            'Give the new endpoint its own name in `path`, after what differs: "/search-flexible". Never a number. ' +
+            "If the endpoint is simply broken, use report_endpoint_issue instead.",
         },
         confirm: { type: "boolean", description: "true starts the build. Leave it out to preview first." },
       },
@@ -273,7 +278,7 @@ export function shortPath(path: string, slug?: string | null): string {
 function subject(s: Pick<RequestStatus, "asked" | "slug" | "domain">): string {
   if (s.asked) {
     return s.asked.of
-      ? `a changed GET ${s.asked.of} as GET ${s.asked.path} on ${s.slug}`
+      ? `a variant of GET ${s.asked.of} as GET ${s.asked.path} on ${s.slug}`
       : `new endpoint GET ${s.asked.path} on ${s.slug}`;
   }
   return `an API for ${s.domain}`;
@@ -432,14 +437,19 @@ export class RequestTools {
     const description = stringArg(args, "description", true);
     const path = stringArg(args, "path");
     const change = stringArg(args, "change");
-    if (!path && !change) {
+    if (!path) {
       throw new UserError(
-        'Pass `path` for a new endpoint (e.g. "/reviews"), or `change` with an existing endpoint to get a change to it.',
+        change
+          ? `Give the new endpoint a name in \`path\` that says how it differs from "${change}": for example "/search-flexible" beside "/search". ` +
+            "Never a number. The endpoint it is like stays as it is."
+          : 'Pass `path` for a new endpoint (e.g. "/reviews"). For a variant of an existing endpoint, also pass that endpoint in `change`.',
       );
     }
-    if (path && change) throw new UserError("Pass `path` or `change`, not both.");
 
-    const ask: Record<string, unknown> = { summary: truncate(description, SUMMARY_MAX) };
+    const ask: Record<string, unknown> = {
+      summary: truncate(description, SUMMARY_MAX),
+      path: `/${path.toLowerCase().replace(/^\/+/, "")}`,
+    };
     // The whole description reaches the build even when the summary cut it.
     if (description.length > SUMMARY_MAX) ask.messages = [{ role: "user", content: description }];
     if (change) {
@@ -447,13 +457,11 @@ export class RequestTools {
       const existing = findEndpoint(endpoints, change);
       if (!existing) {
         throw new UserError(
-          `${api.slug} has no endpoint "${change}" to change. Its endpoints: ${endpoints.map((e) => e.path).join(", ")}. ` +
-            "For a new endpoint pass `path` instead.",
+          `${api.slug} has no endpoint "${change}" to build a variant of. Its endpoints: ${endpoints.map((e) => e.path).join(", ")}. ` +
+            "For a new endpoint pass `path` alone.",
         );
       }
       ask.of = existing.path.toLowerCase();
-    } else {
-      ask.path = `/${path!.toLowerCase().replace(/^\/+/, "")}`;
     }
 
     const confirmed = args.confirm === true;
@@ -475,7 +483,7 @@ export class RequestTools {
       const endpoint = (body.endpoint ?? {}) as { path?: string; summary?: string; of?: string };
       const out = [
         `Nothing has been built yet. This would add to ${api.name} (${api.slug}):`,
-        `  GET ${endpoint.path}${endpoint.of ? ` (a change to GET ${endpoint.of}, which stays as it is)` : ""}`,
+        `  GET ${endpoint.path}${endpoint.of ? ` (a variant of GET ${endpoint.of}, which stays as it is)` : ""}`,
         `  ${endpoint.summary}`,
         "",
         "Show this to the user. If they agree, call request_endpoint again with the same arguments and confirm: true.",
@@ -563,7 +571,7 @@ export class RequestTools {
           ? "Nothing more to do: the endpoint keeps its path, so the same call works once it is repaired. " +
             "get_api shows the endpoint's health; report_endpoint_issue with no arguments shows where this report stands."
           : "If the fault only shows with certain parameters, they are in the report for the person who reads it. " +
-            "If you need different behavior rather than a fix, request_endpoint with `change` builds the change beside this one.",
+            "If you need different behavior rather than a fix, request_endpoint with `change` builds a variant beside this one, under its own name.",
       ].join("\n"),
     );
   }
