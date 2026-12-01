@@ -100,13 +100,13 @@ describe("request_endpoint", () => {
     });
   });
 
-  it("names a change to an existing endpoint, and says what is building", async () => {
+  it("asks for a variant of an existing endpoint under its own name, and says what is building", async () => {
     const fetch = backend({
       [ASK]: (_url, body) =>
         Response.json({
           dryRun: true,
           slug: "booking",
-          endpoint: { method: "GET", path: "/search-v2", summary: body.summary, of: body.of },
+          endpoint: { method: "GET", path: body.path, summary: body.summary, of: body.of },
           building: "/photos",
         }),
     });
@@ -114,12 +114,27 @@ describe("request_endpoint", () => {
     const res = await call("request_endpoint", {
       api: "booking",
       change: "search",
+      path: "Search-With-Prices",
       description: "Search, with the price of every result.",
     });
-    expect(res.text).toContain("GET /search-v2 (a change to GET /search, which stays as it is)");
+    expect(res.text).toContain("GET /search-with-prices (a variant of GET /search, which stays as it is)");
     expect(res.text).toContain("GET /photos is being built for this API right now");
     const sent = fetch.calls.find((c) => c.method === "POST")!;
-    expect(JSON.parse(sent.body!)).toMatchObject({ of: "/search", dryRun: true });
+    expect(JSON.parse(sent.body!)).toMatchObject({ of: "/search", path: "/search-with-prices", dryRun: true });
+  });
+
+  it("asks for the variant's name before calling maviapi", async () => {
+    const fetch = backend({});
+    const call = await connect(fetch.impl);
+    const res = await call("request_endpoint", {
+      api: "booking",
+      change: "/search",
+      description: "Search, with the price of every result.",
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("name");
+    expect(res.text).toContain("/search-flexible");
+    expect(fetch.calls.some((c) => c.method === "POST")).toBe(false);
   });
 
   it("starts the build once confirmed and sends a long description in full", async () => {
@@ -191,7 +206,7 @@ describe("request_endpoint", () => {
         { status: 409 },
       ),
       Response.json(
-        { error: "endpoint_exists", message: "GET /search already exists and endpoints do not change once they are live. Ask for a revision instead." },
+        { error: "endpoint_exists", message: "GET /search already exists and endpoints do not change once they are live. If it is broken, report it and it is repaired. If you want something different, ask for it under its own name." },
         { status: 409 },
       ),
       Response.json({ error: "missing_scope", scope: "requests:write", message: "no" }, { status: 403 }),
@@ -234,13 +249,18 @@ describe("request_endpoint", () => {
     );
   });
 
-  it("needs a path or a change, and a real endpoint to change", async () => {
+  it("needs a path, and a real endpoint to build a variant of", async () => {
     const call = await connect(backend({}).impl);
     const neither = await call("request_endpoint", { api: "booking", description: "Reviews." });
     expect(neither.isError).toBe(true);
     expect(neither.text).toContain("Pass `path`");
-    const unknown = await call("request_endpoint", { api: "booking", change: "/nope", description: "Reviews." });
-    expect(unknown.text).toContain('booking has no endpoint "/nope" to change');
+    const unknown = await call("request_endpoint", {
+      api: "booking",
+      change: "/nope",
+      path: "/nope-all",
+      description: "Reviews.",
+    });
+    expect(unknown.text).toContain('booking has no endpoint "/nope" to build a variant of');
   });
 
   it("refuses the shared demo key before calling anything", async () => {
@@ -600,7 +620,7 @@ describe("report_endpoint_issue", () => {
     expect(sent.request_id).toBe("req_abc123");
   });
 
-  it("points at a changed version when the report was not reproduced", async () => {
+  it("points at a variant when the report was not reproduced", async () => {
     const fetch = backend({
       [REPORT]: () =>
         Response.json(
