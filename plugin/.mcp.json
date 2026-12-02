@@ -2,7 +2,7 @@
   "mcpServers": {
     "maviapi": {
       "command": "npx",
-      "args": ["-y", "@maviapi/mcp"],
+      "args": ["-y", "@maviapi/mcp@latest"],
       "env": {
         "MAVIAPI_API_KEY": "${MAVIAPI_API_KEY:-}",
         "MAVIAPI_TOOLS": "${MAVIAPI_TOOLS:-}"
