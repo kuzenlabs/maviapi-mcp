@@ -52,10 +52,10 @@ The plugin reads `MAVIAPI_API_KEY` (and `MAVIAPI_TOOLS`) from your environment, 
 Or add the server directly. Quote the package name so zsh doesn't offer to "correct" the `@` scope away:
 
 ```bash
-claude mcp add maviapi -- npx -y '@maviapi/mcp'
+claude mcp add maviapi -- npx -y '@maviapi/mcp@latest'
 
 # with your own key
-claude mcp add maviapi -e MAVIAPI_API_KEY=mvk_live_... -- npx -y '@maviapi/mcp'
+claude mcp add maviapi -e MAVIAPI_API_KEY=mvk_live_... -- npx -y '@maviapi/mcp@latest'
 ```
 
 ### Claude Desktop, Cursor, Windsurf, and others
@@ -67,7 +67,7 @@ Add this to the client's MCP config (`claude_desktop_config.json`, `~/.cursor/mc
   "mcpServers": {
     "maviapi": {
       "command": "npx",
-      "args": ["-y", "@maviapi/mcp"],
+      "args": ["-y", "@maviapi/mcp@latest"],
       "env": { "MAVIAPI_API_KEY": "mvk_live_..." }
     }
   }
@@ -86,7 +86,7 @@ Leave out `env` to try it with the demo key.
   "servers": {
     "maviapi": {
       "command": "npx",
-      "args": ["-y", "@maviapi/mcp"],
+      "args": ["-y", "@maviapi/mcp@latest"],
       "env": { "MAVIAPI_API_KEY": "${input:maviapi-key}" }
     }
   }
@@ -118,7 +118,7 @@ The request tools need your own API key with request permissions. A key only cal
 A handful of generic tools keeps the agent's context small however large the catalog grows. If you rely on a few APIs, `MAVIAPI_TOOLS` also exposes each of their endpoints as its own typed tool, with a full input schema:
 
 ```bash
-claude mcp add maviapi -e MAVIAPI_TOOLS=booking,airbnb,kiwi -- npx -y '@maviapi/mcp'
+claude mcp add maviapi -e MAVIAPI_TOOLS=booking,airbnb,kiwi -- npx -y '@maviapi/mcp@latest'
 # adds booking_search, booking_explore, airbnb_listing_by_id, kiwi_search, …
 ```
 
