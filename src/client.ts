@@ -146,6 +146,11 @@ export class MaviapiClient {
     return this.send("POST", `/v1/me/requests/${encodeURIComponent(id)}/messages`, { text });
   }
 
+  /** Start a build run on a finished draft with `text` as its task (POST /v1/me/requests/:id/change). */
+  startRequestRun(id: string, text: string): Promise<CallResult> {
+    return this.send("POST", `/v1/me/requests/${encodeURIComponent(id)}/change`, { text });
+  }
+
   /** Release every endpoint of a request that passed (POST /v1/me/requests/:id/publish). */
   publishRequest(id: string): Promise<CallResult> {
     return this.send("POST", `/v1/me/requests/${encodeURIComponent(id)}/publish`, {});

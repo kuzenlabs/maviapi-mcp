@@ -309,7 +309,7 @@ describe("create_api / get_build_status", () => {
     const building = await call("get_build_status", { request_id: "req-1" });
     expect(building.text).toContain("Build req-1 for news.ycombinator.com: building.");
     expect(building.text).toContain("- Mapping the front page");
-    expect(building.text).toContain("Check again in a few minutes");
+    expect(building.text).toContain("Check again in a minute");
 
     await call("search_apis");
     const catalogFetches = () => fetch.calls.filter((c) => c.url.pathname === "/v1/apis").length;

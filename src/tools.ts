@@ -17,7 +17,7 @@ import {
   type Endpoint,
 } from "./catalog.js";
 import { MaviapiError, type CallResult, type MaviapiClient } from "./client.js";
-import { MAX_WAIT_SECONDS, REQUEST_TOOLS, RequestTools } from "./requests.js";
+import { followLine, KEEP_FOLLOWING, MAX_WAIT_SECONDS, REQUEST_TOOLS, RequestTools } from "./requests.js";
 import { MAX_RESULT_CHARS, UserError, failure, fitAnswer, humanDuration, objectArg, stringArg, text } from "./result.js";
 
 export { humanDuration };
@@ -92,7 +92,8 @@ const GENERIC_TOOLS: Tool[] = [
     title: "Build a new maviapi API",
     description:
       "Start an API draft for a website that no catalog API covers. maviapi's build agent studies the site and builds " +
-      "a JSON API from a plain-language description. This returns a request_id at once; follow it with get_build_status. " +
+      "a JSON API from a plain-language description. This returns a request_id at once; follow it with get_build_status " +
+      "until it is ready (most builds finish in under 10 minutes). " +
       "Build completion does not publish the API. Use your own account and key to review and publish the draft in the dashboard. " +
       `With the shared demo key each network gets ${PLAYGROUND_FREE_BUILDS} free builds per 30 days.`,
     inputSchema: {
@@ -121,7 +122,8 @@ const GENERIC_TOOLS: Tool[] = [
       "Where a build started with create_api or request_endpoint is: its phase, each endpoint with its test results or what went wrong, " +
       "and what the build said last. A finished build is not public until it is published (publish_request, or the owner in the dashboard). " +
       `Pass \`wait_seconds\` (up to ${MAX_WAIT_SECONDS}) and the call returns as soon as something changes, so you can follow a build ` +
-      "without sleeping. With the shared demo key it reports the plain build status only.",
+      "without sleeping. Keep calling it until the build is ready or stopped, then tell the user what it built. " +
+      "With the shared demo key it reports the plain build status only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -383,7 +385,7 @@ export class Toolset {
         `request_id: ${payload.id}`,
         `status: ${payload.status ?? "queued"}`,
         "",
-        "Check progress with get_build_status every few minutes. Build completion does not make the API public.",
+        `${followLine(payload.id)} Build completion does not make the API public.`,
         this.publicationGuidance(),
       ];
       if (this.config.usingPlaygroundKey) {
@@ -457,7 +459,7 @@ export class Toolset {
         `It failed: ${build.error ?? "no reason given"}. A narrower description, or a different page of the site, may build where this did not.`,
       );
     } else {
-      out.push("", "Still in progress. Check again in a few minutes.");
+      out.push("", `Still in progress. Check again in a minute. ${KEEP_FOLLOWING}`);
     }
     return text(out.join("\n"));
   }

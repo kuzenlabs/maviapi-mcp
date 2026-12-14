@@ -16,6 +16,24 @@ import { UserError, failure, fitAnswer, humanDuration, objectArg, stringArg, tex
 const SUMMARY_MAX = 300;
 /** Longest a status tool call waits, under the tool timeouts MCP clients use. */
 export const MAX_WAIT_SECONDS = 50;
+
+/**
+ * Agents used to start a build and end their turn, so the user had to look
+ * for themselves. Builds take minutes (half finish in about 4, most in under
+ * 10, the slowest in about an hour), so the agent stays with it.
+ */
+export const KEEP_FOLLOWING =
+  "Keep following it in this turn until it is ready or stopped, then tell the user what it built: " +
+  "do not end your answer, leave the checking to the user or schedule a later check. " +
+  "Most builds finish in under 10 minutes; if it still runs after 30, tell the user where it stands and that maviapi emails them when it is done.";
+
+/** What to do right after a build starts. */
+export function followLine(id: string): string {
+  return (
+    `Follow it with get_build_status {"request_id": "${id}", "wait_seconds": ${MAX_WAIT_SECONDS}}: it returns as soon as something changes. ` +
+    KEEP_FOLLOWING
+  );
+}
 /** Longest one status request is held by the backend. */
 const SERVER_WAIT_SECONDS = 30;
 
@@ -32,8 +50,9 @@ export const REQUEST_TOOLS: Tool[] = [
       "Existing endpoints never change: a variant ships as a new endpoint beside the one it is like, named after what differs (e.g. /search-flexible beside /search), never with a number. " +
       "If an endpoint is simply broken, use report_endpoint_issue instead: it is repaired in place. " +
       "Without `confirm` nothing is built: the tool answers with the endpoint as it would be built, for the user to agree to. " +
-      "Call it again with the same arguments and `confirm: true` to start the build (about half an hour). " +
+      "Call it again with the same arguments and `confirm: true` to start the build (most finish in under 10 minutes). " +
       "One build of an API runs at a time: a request made while another is building waits in line and starts on its own. " +
+      "It works on published APIs: to add to your own draft that is not published yet, use send_request_message with `start_run: true`. " +
       "Needs an API key with the requests:write permission. Follow the build with get_build_status.",
     inputSchema: {
       type: "object",
@@ -84,12 +103,19 @@ export const REQUEST_TOOLS: Tool[] = [
     description:
       "Say something to the build of a request, in plain words: add detail, ask it to fix or drop an endpoint that failed, " +
       'or to try again after a failure (e.g. "fix /reviews", "also return the review date", "try again"). ' +
+      "To add an endpoint to a finished draft, or change one, describe it and pass `start_run: true`: a new build run takes your words as its task. " +
       "Returns the build's answer. Needs an API key with the requests:write permission.",
     inputSchema: {
       type: "object",
       properties: {
         request_id: { type: "string", description: "The request_id from request_endpoint or create_api." },
         message: { type: "string", description: "What to tell the build." },
+        start_run: {
+          type: "boolean",
+          description:
+            "true: start a new build run on the finished draft with `message` as its task (it uses one build of the plan). " +
+            "Leave it out to only send the message.",
+        },
       },
       required: ["request_id", "message"],
     },
@@ -241,7 +267,7 @@ export interface RequestStatus {
     checks?: { summary: string; schemaFields: number; avgMs: number };
     failure?: { title: string; body: string };
   }>;
-  messages?: Array<{ kind: string; text: string; code?: string }>;
+  messages?: Array<{ kind: string; text: string; code?: string; offers?: string[] }>;
   draft?: { id: string; baseUrl: string } | null;
   live?: { version: string; baseUrl: string } | null;
   error?: string | null;
@@ -433,7 +459,21 @@ export class RequestTools {
   }
 
   private async requestEndpoint(args: Record<string, unknown>): Promise<CallToolResult> {
-    const api = await this.deps.resolveApi(stringArg(args, "api", true));
+    const ref = stringArg(args, "api", true);
+    let api: ApiSummary;
+    try {
+      api = await this.deps.resolveApi(ref);
+    } catch (err) {
+      // Not in the catalog: it may be the user's own draft, which takes
+      // additions through a build run instead.
+      const draft = await this.ownDraft(ref);
+      if (!draft) throw err;
+      return failure(
+        `${ref} is your own draft (request ${draft}), not published yet, so request_endpoint cannot add to it. ` +
+          `Add the endpoint with send_request_message {"request_id": "${draft}", "message": "<the endpoint: path, what it returns, its parameters>", "start_run": true}: ` +
+          "a new build run on the draft takes those words as its task.",
+      );
+    }
     const description = stringArg(args, "description", true);
     const path = stringArg(args, "path");
     const change = stringArg(args, "change");
@@ -473,7 +513,7 @@ export class RequestTools {
         const own = typeof body.requestId === "string" ? ` It is your own request: ${body.requestId}.` : "";
         return failure(
           `${String(body.message ?? "The line of requests for this API is full.")}${own} ` +
-            "An API holds 3 requests at a time, so ask again once one has finished (builds take about half an hour).",
+            "An API holds 3 requests at a time, so ask again once one has finished (most builds finish in under 10 minutes).",
         );
       }
       return failure(this.refusal(result));
@@ -487,7 +527,7 @@ export class RequestTools {
         `  ${endpoint.summary}`,
         "",
         "Show this to the user. If they agree, call request_endpoint again with the same arguments and confirm: true.",
-        "A build takes about half an hour; an account can start 2 an hour and 5 a day.",
+        "Most builds finish in under 10 minutes; an account can start 2 an hour and 5 a day.",
       ];
       if (body.accepted === false) {
         out.push(
@@ -516,10 +556,26 @@ export class RequestTools {
         `request_id: ${id}`,
         `status: ${String(body.status ?? "queued")}`,
         "",
-        `Follow it with get_build_status {"request_id": "${id}", "wait_seconds": ${MAX_WAIT_SECONDS}}: it returns as soon as something changes.`,
+        followLine(id),
         "When it is ready, try it with call_draft, then publish_request makes it live.",
       ].join("\n"),
     );
+  }
+
+  /** The request id of the user's own unpublished build of `ref` (a slug or a domain), if there is one. */
+  private async ownDraft(ref: string): Promise<string | null> {
+    const result = await this.client.listRequests({});
+    if (!result.ok || !Array.isArray(result.body)) return null;
+    const want = ref.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+    const rows = result.body as Array<{ id: string; domain?: string; slug?: string | null; kind?: string; status?: string; live?: boolean }>;
+    const hit = rows.find(
+      (r) =>
+        r.kind !== "extend" &&
+        r.status !== "failed" &&
+        !r.live &&
+        (r.slug?.toLowerCase() === want || r.domain?.toLowerCase().replace(/^www\./, "") === want),
+    );
+    return hit?.id ?? null;
   }
 
   private async reportIssue(args: Record<string, unknown>): Promise<CallToolResult> {
@@ -678,9 +734,9 @@ export class RequestTools {
     out.push("");
     const again = `get_build_status {"request_id": "${s.id}", "wait_seconds": ${MAX_WAIT_SECONDS}}`;
     if (s.phase === "queued") {
-      out.push(`Waiting for a free build slot. Check again with ${again}.`);
+      out.push(`Waiting for a free build slot. Check again with ${again}. ${KEEP_FOLLOWING}`);
     } else if (RUNNING.has(s.phase)) {
-      out.push(`Still working. Check again with ${again}: it returns as soon as something changes.`);
+      out.push(`Still working. Check again with ${again}: it returns as soon as something changes. ${KEEP_FOLLOWING}`);
     } else if (s.phase === "paused") {
       out.push('The site is rate limiting the build. send_request_message "continue slowly" or "retry" tells it how to go on.');
     } else if (s.phase === "ready") {
@@ -723,7 +779,8 @@ export class RequestTools {
   private async sendMessage(args: Record<string, unknown>): Promise<CallToolResult> {
     const id = stringArg(args, "request_id", true);
     const message = stringArg(args, "message", true);
-    const result = await this.client.sendRequestMessage(id, message);
+    const run = args.start_run === true;
+    const result = run ? await this.client.startRequestRun(id, message) : await this.client.sendRequestMessage(id, message);
     if (result.status === 404) {
       return failure(`No request "${id}" on this account. list_requests shows the ones there are.`);
     }
@@ -732,6 +789,15 @@ export class RequestTools {
     const status = await this.loadStatus(id);
     const reply = (status.messages ?? []).filter((m) => m.kind === "agent").at(-1);
     const out = [reply ? `The build answered: ${reply.text}` : "Sent.", "", this.describeStatus(status)];
+    // The answer offers a run with these words as its task: a button in the
+    // dashboard, and start_run here.
+    if (!run && reply?.offers?.includes("change")) {
+      out.push(
+        "",
+        "To have it done, call send_request_message again with the same message and start_run: true " +
+          "(a new build run with these words as its task; it uses one build of the plan).",
+      );
+    }
     return result.ok ? text(out.join("\n")) : failure(out.join("\n"));
   }
 

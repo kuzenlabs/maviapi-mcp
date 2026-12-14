@@ -444,6 +444,50 @@ describe("publish_request / cancel_request / send_request_message", () => {
   });
 });
 
+describe("adding to a finished draft", () => {
+  it("starts a run with start_run, and points to it when the answer offers one", async () => {
+    const fetch = backend({
+      "POST /v1/me/requests/req-9/messages": () => Response.json({ ok: true }),
+      "POST /v1/me/requests/req-9/change": () => Response.json({ ok: true }),
+      "GET /v1/me/requests/req-9/status": () =>
+        Response.json({
+          ...READY,
+          messages: [{ kind: "agent", text: "That page is not on my map of the site.", offers: ["change"] }],
+        }),
+    });
+    const call = await connect(fetch.impl);
+    const ask = "Add /restaurant-menu: the menu of one restaurant. Parameter: slug from /restaurants.";
+    const offered = await call("send_request_message", { request_id: "req-9", message: ask });
+    expect(offered.text).toContain("call send_request_message again with the same message and start_run: true");
+
+    const started = await call("send_request_message", { request_id: "req-9", message: ask, start_run: true });
+    expect(started.isError).toBe(false);
+    expect(started.text).not.toContain("start_run: true");
+    const run = fetch.calls.filter((c) => c.method === "POST").at(-1)!;
+    expect(run.url.pathname).toBe("/v1/me/requests/req-9/change");
+    expect(JSON.parse(run.body!)).toEqual({ text: ask });
+  });
+
+  it("sends request_endpoint on the user's own draft to start_run", async () => {
+    const fetch = backend({
+      "GET /v1/me/requests": () =>
+        Response.json([{ id: "req-7", slug: "getir", domain: "getir.com", status: "published", live: false, kind: "build" }]),
+    });
+    const call = await connect(fetch.impl);
+    const res = await call("request_endpoint", { api: "getir.com", path: "/restaurant-menu", description: "The menu." });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("getir.com is your own draft (request req-7)");
+    expect(res.text).toContain('"start_run": true');
+  });
+
+  it("tells the agent to stay with a running build", async () => {
+    const fetch = backend({ "GET /v1/me/requests/req-9/status": () => Response.json(STATUS) });
+    const call = await connect(fetch.impl);
+    const res = await call("get_build_status", { request_id: "req-9" });
+    expect(res.text).toContain("Keep following it in this turn until it is ready or stopped");
+  });
+});
+
 describe("list_requests / get_key_info / get_changelog", () => {
   it("lists requests and keeps a finished build apart from a public one", async () => {
     const fetch = backend({
