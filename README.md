@@ -104,7 +104,7 @@ Leave out `env` to try it with the demo key.
 | `get_build_status` | Where a build is: its phase, each endpoint with its test results or what went wrong, and what the build said last. `wait_seconds` returns as soon as something changes. A finished build is not public until it is published. |
 | `request_endpoint` | Add one endpoint to an API that exists, or a variant of one under its own name (it ships beside the one it is like, e.g. `/search-flexible` beside `/search`). Previews first; `confirm: true` starts the build. |
 | `list_requests` | Your API and endpoint requests, with their status. |
-| `send_request_message` | Tell a build something in plain words: add detail, fix or drop a failed endpoint, try again. |
+| `send_request_message` | Tell a build something in plain words: add detail, fix or drop a failed endpoint, try again. With `start_run: true` it starts a new run on a finished draft with your words as its task, e.g. to add an endpoint. |
 | `call_draft` | Call an endpoint of a draft before it is published. Costs no credits. |
 | `publish_request` | Make a finished request live. Needs a key with the `requests:publish` permission. |
 | `cancel_request` | Stop the build running for a request. |
